@@ -21,7 +21,11 @@ export function createPaddleOut(from, to, reach) {
   const setMode = mode => { out.mode = mode; out.modeTime = 0; };
   sendFoam();
 
-  out.duck = () => { if (out.mode === 'paddle' && out.modeTime > 0.15) setMode('duck'); };
+  out.duck = () => {
+    // On the first wall a dive this early would end just in front of the foam, too late to dive again.
+    if (out.met === 0 && out.secondsToFoam > 0.8 && out.secondsToFoam < 1.8) return;
+    if (out.mode === 'paddle' && out.modeTime > 0.15) setMode('duck');
+  };
 
   out.step = dt => {
     out.modeTime += dt;
@@ -33,8 +37,8 @@ export function createPaddleOut(from, to, reach) {
     const foam = out.foam;
     if (foam) {
       foam.age += dt; foam.z += FOAM_SPEED * dt;
-      foam.growth = foam.size * smooth(0, 0.9, foam.age);
       const gap = out.z - foam.z - reach;
+      foam.growth = foam.size * smooth(0, 0.9, foam.age) * smooth(-20, -14, gap);     // dies down behind him before the next one starts
       out.secondsToFoam = foam.hit ? Infinity : gap / (FOAM_SPEED + PADDLE);
       if (!foam.hit && gap <= 0) {
         foam.hit = true; out.met++;
@@ -55,7 +59,7 @@ export function createPaddleOut(from, to, reach) {
 const SWELL_SPEED = 8.5;
 export const SWELL_START = 62;
 // The zone gets wider each time a wave goes by without him, and he catches the third one whatever he does.
-const ZONES = [[8, 23], [6, 30], [0, SWELL_START]];
+const ZONES = [[8, 23], [6, 30], [0, SWELL_START - 12]];
 
 // ahead: metres between him and the foot of the coming wave.
 export function createLineup() {
@@ -64,7 +68,7 @@ export function createLineup() {
   line.paddle = () => {
     if (line.state !== 'coming' || line.ahead > SWELL_START - 12) return;     // a tap left over from the last duck dive does not count
     const [near, far] = line.zone;
-    if (line.ahead > far) { line.state = 'missed'; line.events.push({ type: 'early', points: 0 }); }
+    if (line.ahead > far) { line.events.push({ type: 'early', points: 0 }); }
     else if (line.ahead < near) { line.state = 'missed'; line.events.push({ type: 'late', points: 0 }); }
     else {
       const middle = Math.abs(line.ahead - (near + far) / 2) < 3.5;

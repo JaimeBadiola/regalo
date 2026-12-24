@@ -84,7 +84,7 @@ const toast = $('toast'), hint = $('hint');
 function say(text, detail) {
   toast.textContent = text;
   if (detail) { const s = document.createElement('small'); s.textContent = detail; toast.append(s); }
-  toast.style.animationDuration = '';
+  toast.style.animationDuration = detail && detail[0] !== '+' ? '3s' : '';       // advice takes longer to read than a score
   toast.classList.remove('show'); void toast.offsetWidth; toast.classList.add('show');
 }
 const hints = { ducks: 0, turnDone: false, airDone: false, time: 0 };
@@ -101,7 +101,7 @@ function currentHint() {
 }
 function updateHints(dt) {
   if (phase === 'ride') hints.time += dt;
-  if (!hints.turnDone && (input.steered > 1.2 || hints.time > 9)) { hints.turnDone = true; hints.time = 0; }
+  if (!hints.turnDone && ((input.steered > 1.2 && hints.time > 4) || hints.time > 9)) { hints.turnDone = true; hints.time = 0; }
   if (hints.turnDone && hints.time > 12) hints.airDone = true;
   const now = currentHint();
   if (now) { hint.dataset.kind = touch ? now[0] : ''; hint.lastElementChild.textContent = now[1]; }
@@ -204,12 +204,16 @@ function dive() {
   if (calm) return cut(() => { setPhase('hello'); him.modeTime = 0; cameraCut = true; });
   setPhase('dive');
 }
+// Finishes the change to a new pose at once, while the screen is white.
+function settle(mode) {
+  state.mode = mode; state.t = 0;
+  for (let i = 0; i < 15; i++) surfer.update(0.05, state);
+}
 function again() {
   sound.start();
   showScreen(null);
   cut(() => {
-    state.mode = 'sit'; state.t = 0;
-    for (let i = 0; i < 15; i++) surfer.update(0.05, state);     // finishes the change of pose while the screen is white
+    settle('sit');
     points = 0;
     startWaiting();
     cameraCut = true;
@@ -298,9 +302,10 @@ function startRide() {
 }
 
 function moveWave(dt, speed) {
-  curl.x += speed * dt; curl.z += WAVE_DRIFT * dt;
-  camera.position.x += speed * dt; camera.position.z += WAVE_DRIFT * dt;   // the camera travels with the wave
-  aim.x += speed * dt; aim.z += WAVE_DRIFT * dt;
+  const drift = WAVE_DRIFT * speed / ride.curlSpeed * dt;
+  curl.x += speed * dt; curl.z += drift;
+  camera.position.x += speed * dt; camera.position.z += drift;   // the camera travels with the wave
+  aim.x += speed * dt; aim.z += drift;
   water.setWave(curl.x, curl.z, growth);
 }
 
@@ -361,7 +366,6 @@ function burst(amount) {
 }
 function wipeOut() {
   water.breakWake(); setPhase('down'); setMode('fall'); sound.splash(1);
-  toast.style.animationDuration = '2.6s';                       // the advice needs longer to read than a score
 }
 
 function goDown(dt) {
@@ -375,7 +379,7 @@ function goDown(dt) {
     if (t > 0.65 && t - dt <= 0.65) { burst(1); sound.splash(0.8); }
     if (t > 1.1 && t - dt <= 1.1) $('fade').classList.add('on');
   } else {
-    if (him.mode === 'fall') { ride.remount(11, 0.5); him.heading = -0.7; cameraCut = true; $('fade').classList.remove('on'); }
+    if (him.mode === 'fall') { ride.remount(11, 0.5); him.heading = -0.7; cameraCut = true; $('fade').classList.remove('on'); settle('popup'); }
     setMode('popup');
     him.heading = damp(him.heading, -0.5, 4, dt);
     standOnWave(ride.p, ride.u, him.heading);
@@ -412,7 +416,7 @@ let divePath;                          // from above Somo, along the beach, down
 function planDive() {
   divePath = new THREE.CatmullRomCurve3([
     V(500, 520, 60), V(260, 300, 90), V(30, 120, 70), V(-130, 36, 40), V(-205, 8, 20), V(BEACH.x + 2.7, BEACH.y + 1.4, BEACH.z + 0.8),
-  ]);
+  ], false, 'catmullrom');
 }
 
 function moveCamera(dt) {
@@ -434,7 +438,7 @@ function moveCamera(dt) {
     eye.set(BEACH.x + 2.7 - 0.1 * phaseTime, BEACH.y + 1.4, BEACH.z + 0.8); target.copy(BEACH); target.y += 1.15;
   } else if (phase === 'run') {
     eye.set(him.pos.x + 0.6, him.at.y + 2, him.pos.z + 4.6); target.set(him.pos.x, him.at.y + 0.9, him.pos.z - 2);
-    follow = 3.6; look = 12;
+    follow = 3.6 * smooth(-0.2, 0.5, phaseTime); look = 2 + 10 * smooth(0, 0.9, phaseTime);
   } else if (phase === 'out') {
     const depth = him.mode === 'duck' ? diveDepth(him.modeTime) : 0;
     eye.set(him.pos.x + 0.7, 1.9, him.pos.z + lerp(4.8, 3.4, depth));
@@ -450,8 +454,8 @@ function moveCamera(dt) {
   } else if (phase === 'outro' || phase === 'result') {
     const turn = 0.55 + 0.35 * Math.sin(phaseTime * 0.25);
     eye.copy(him.pos).add(tmp.set(3.6 * Math.cos(turn), 1.25, 3.9 * Math.sin(turn) + 1.2));
-    target.copy(him.pos); target.y = him.pos.y + (phase === 'result' ? -0.05 : 0.85);
-    follow = 1.9; look = 14;
+    target.copy(him.pos); target.y = him.pos.y + (phase === 'result' ? -0.05 - (portrait ? 0.4 * smooth(0.47, 0.58, camera.aspect) : 0) : 0.85);
+    follow = 1.9 * (phase === 'outro' ? smooth(0, 0.9, phaseTime) : 1); look = 14;
   } else if (ride.air) {
     eye.copy(him.pos).add(tmp.set(-1.4, 0, 5)); eye.y = Math.max(1.4, him.pos.y - 0.5);
     target.copy(him.pos); target.y += 0.8;
@@ -484,7 +488,7 @@ function moveCamera(dt) {
 // Time slows down for the jump, and before the first wall of foam to teach the duck dive.
 function pace() {
   if (phase === 'ride' && ride.air) return 0.5;
-  if (phase === 'out' && paddleOut.met === 0 && paddleOut.mode === 'paddle' && paddleOut.secondsToFoam < 0.62) return 0.1;
+  if (phase === 'out' && paddleOut.met === 0 && paddleOut.mode === 'paddle' && paddleOut.secondsToFoam < 0.62 && paddleOut.secondsToFoam > 0.32) return 0.07;
   return 1;
 }
 function tick(realDt) {
